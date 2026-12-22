@@ -3,7 +3,7 @@
 // Boutons ▼ my ▲ sur chaque ligne (my = position My Somfy ; ■ stop si le volet bouge ou n'a pas de position My). Appui court sur la ligne : ouvre / ferme (ou stoppe). Appui long : curseur de position.
 // type: custom:holm-covers-card
 // title: Volets
-// all: cover.volets_de_la_maison        (commande « Tous », optionnel)
+// all: cover.volets_de_la_maison        (commande « Tous », optionnel ; sans, « Tous » commande les volets de la carte)
 // groups:
 //   - name: Rez-de-chaussée   icon: mdi:home-floor-0
 //     entities: [{ entity: cover.salon_1, name: Salon 1 }]
@@ -273,11 +273,11 @@ class HolmCoversCard extends HTMLElement {
           <button class="gb" data-g="${gi}" data-act="gopen" title="${_("Tout ouvrir")}"><ha-icon icon="mdi:arrow-up"></ha-icon></button></div>
         <div class="list">${ents.map((e) => this._row(e)).join("")}</div></div>`;
     }).join("");
-    const allHasMy = c.all && Object.keys(this._info(this._ent(c.all)).myPositions).length > 0;
+    const allHasMy = c.all ? Object.keys(this._info(this._ent(c.all)).myPositions).length > 0 : infos.some((info) => Object.keys(info.myPositions).length > 0);
     const body = this._solo && !c.entity ? `<div class="hint">${_("Choisissez un volet dans l'éditeur")}</div>` : this._solo ? `<div class="list">${this._row(all[0])}</div>` : `
       <div class="hd"><div class="tt">${c.title === undefined ? _("Volets") : _(c.title)}</div>
         <div class="sm">${counts && known.length ? _("{o}/{n} ouverts", { o: `<b>${nOpen}</b>`, n: known.length }) : ""}${nMove ? `${counts && known.length ? " · " : ""}<b style="color:${MOVE}">${_("{n} en mouvement", { n: nMove })}</b>` : ""}</div>
-        ${c.all ? `<div class="all"><button class="ab" data-act="aclose"><ha-icon icon="mdi:arrow-down"></ha-icon>${_("Tous")}</button>${allHasMy ? `<button class="ab" data-act="amy" title="${_("Tout en position My")}"><span class="my">my</span></button>` : ""}<button class="ab" data-act="aopen"><ha-icon icon="mdi:arrow-up"></ha-icon>${_("Tous")}</button></div>` : ""}
+        <div class="all"><button class="ab" data-act="aclose"><ha-icon icon="mdi:arrow-down"></ha-icon>${_("Tous")}</button>${allHasMy ? `<button class="ab" data-act="amy" title="${_("Tout en position My")}"><span class="my">my</span></button>` : ""}<button class="ab" data-act="aopen"><ha-icon icon="mdi:arrow-up"></ha-icon>${_("Tous")}</button></div>
       </div>
       ${groups}
       <div class="hint">${c.tap_action === "position" ? _("Toucher un volet : position précise") : _("Appui long sur un volet : position précise")}</div>`;
@@ -355,11 +355,12 @@ class HolmCoversCard extends HTMLElement {
   }
   _bind() {
     const sr = this.shadowRoot;
-    sr.querySelector('[data-act="aopen"]')?.addEventListener("click", () => this._call("open_cover", this._c.all));
-    sr.querySelector('[data-act="amy"]')?.addEventListener("click", () => this._my([this._c.all]));
+    sr.querySelector('[data-act="aopen"]')?.addEventListener("click", () => this._call("open_cover", this._c.all || [...new Set(this._ents().map((coverEntry) => coverEntry.entity))]));
+    sr.querySelector('[data-act="amy"]')?.addEventListener("click", () => this._my(this._c.all ? [this._c.all] : [...new Set(this._ents().map((coverEntry) => coverEntry.entity))]));
     sr.querySelector('[data-act="aclose"]')?.addEventListener("click", () => {
       // « Tous » ▼ : si une position la plus fermée est réglée, chaque volet affiché s'arrête à la sienne ; les autres membres du groupe se ferment normalement
       const shown = this._ents().map((e) => e.entity);
+      if (!this._c.all) return this._closeMany([...new Set(shown)]);
       if (!(Number(this._c.min_position) > 0) && !shown.some((id) => minPos(this._c, this._ent(id)) > 0)) return this._call("close_cover", this._c.all);
       const members = this._hass.states[this._c.all]?.attributes?.entity_id;
       const extra = Array.isArray(members) ? members.filter((id) => !shown.includes(id)) : [];
