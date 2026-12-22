@@ -1,6 +1,6 @@
 /* holm-covers-card — https://github.com/kaaribou/holm-covers-card — licence MIT — v1.4.0 */
 // holm-covers-card — volets compacts, horizontaux, regroupés par étage
-// Boutons ▼ ■ ▲ sur chaque ligne. Appui court sur la ligne : ouvre / ferme (ou stoppe). Appui long : curseur de position.
+// Boutons ▼ my ▲ sur chaque ligne (my = position My Somfy ; ■ stop si le volet bouge ou n'a pas de bouton My). Appui court sur la ligne : ouvre / ferme (ou stoppe). Appui long : curseur de position.
 // type: custom:holm-covers-card
 // title: Volets
 // all: cover.volets_de_la_maison        (commande « Tous », optionnel)
@@ -9,7 +9,7 @@
 //     entities: [{ entity: cover.salon_1, name: Salon 1 }]
 // ou, pour un volet seul :  entity: cover.bureau   name: Volets du bureau
 // Options : show_state (false = ni « Ouvert / Fermé » ni position), tap_action (toggle | none | more-info | position),
-//   par groupe : color, tint, tint_opacity ; par volet : state_entity (capteur d'ouverture), color, show_state
+//   par groupe : color, tint, tint_opacity ; par volet : state_entity (capteur d'ouverture), color, show_state, my_entity (bouton My, sinon détecté sur l'appareil)
 (() => {
   // ---- HOLM i18n : textes écrits en français, traduits à l'affichage (en, de, es, it, nl, pt, pl) ----
   // Langue : option `language` de la carte, sinon celle du profil Home Assistant ; anglais si la langue n'est pas traduite.
@@ -60,6 +60,9 @@
     "Ouvert à {p} %": ["Open at {p}%", "Zu {p} % offen", "Abierta al {p} %", "Aperta al {p}%", "Open op {p}%", "Aberto a {p}%", "Otwarta na {p}%"],
     "Ouvrir": ["Open", "Öffnen", "Abrir", "Apri", "Openen", "Abrir", "Otwórz"],
     "Stop": ["Stop", "Stopp", "Parar", "Stop", "Stop", "Parar", "Stop"],
+    "Position My": ["My position", "My-Position", "Posición My", "Posizione My", "My-positie", "Posição My", "Pozycja My"],
+    "Tout en position My": ["All to My position", "Alle auf My-Position", "Todo a la posición My", "Tutto in posizione My", "Alles naar My-positie", "Tudo para a posição My", "Wszystkie do pozycji My"],
+    "Bouton My (sinon détecté automatiquement)": ["My button (otherwise detected automatically)", "My-Taste (sonst automatisch erkannt)", "Botón My (si no, detectado automáticamente)", "Pulsante My (altrimenti rilevato automaticamente)", "My-knop (anders automatisch herkend)", "Botão My (senão detetado automaticamente)", "Przycisk My (w przeciwnym razie wykrywany automatycznie)"],
     "Position non réglable pour ce volet": ["Position can't be set for this shutter", "Position für diesen Rollladen nicht einstellbar", "Posición no ajustable para esta persiana", "Posizione non regolabile per questa tapparella", "Positie niet instelbaar voor dit rolluik", "Posição não ajustável para este estore", "Pozycja tej rolety nie jest regulowana"],
     "{o}/{n} ouverts": ["{o}/{n} open", "{o}/{n} offen", "{o}/{n} abiertas", "{o}/{n} aperte", "{o}/{n} open", "{o}/{n} abertos", "{o}/{n} otwarte"],
     "{n} en mouvement": ["{n} moving", "{n} in Bewegung", "{n} en movimiento", "{n} in movimento", "{n} in beweging", "{n} em movimento", "{n} w ruchu"],
@@ -157,7 +160,7 @@ class HolmCoversCard extends HTMLElement {
     if (this._hass) this._render();
   }
   _ents() {
-    if (this._solo) { const { entity, name, state_entity, color, show_state } = this._c; return [{ entity, name, state_entity, color, show_state }]; }
+    if (this._solo) { const { entity, name, state_entity, color, show_state, my_entity } = this._c; return [{ entity, name, state_entity, color, show_state, my_entity }]; }
     return this._c.groups.flatMap((g) => (g.entities || []).map((e) => ({ ...norm(e), _g: g })));
   }
   // état affiché d'un volet : position du volet, capteur d'ouverture (state_entity), ou rien (show_state: false)
@@ -189,6 +192,22 @@ class HolmCoversCard extends HTMLElement {
     if (!ids.some((id) => minPos(this._c, this._ent(id)) > 0)) return this._call("close_cover", ids);
     ids.forEach((id) => this._close(id));
   }
+  // My (Somfy TaHoma / Overkiz io) : bouton « My position » de l'appareil du volet (groupes de volets dépliés).
+  // Volet en mouvement ou sans bouton My : stop, comme la touche my de la télécommande (en RTS, Stop = My).
+  _my(ids) {
+    let coverIds = ids;
+    for (let depth = 0; depth < 5 && coverIds.some((coverId) => Array.isArray(this._hass.states[coverId]?.attributes?.entity_id)); depth++)
+      coverIds = coverIds.flatMap((coverId) => this._hass.states[coverId]?.attributes?.entity_id ?? [coverId]);
+    const registry = Object.values(this._hass.entities || {}), buttons = [], stops = [];
+    new Set(coverIds).forEach((coverId) => {
+      const deviceId = this._hass.entities?.[coverId]?.device_id;
+      const myButton = this._ent(coverId).my_entity
+        || (deviceId && registry.find((entry) => entry.device_id === deviceId && entry.entity_id.startsWith("button.") && entry.entity_id.endsWith("_my_position"))?.entity_id);
+      if (myButton && !moving(this._hass.states[coverId])) buttons.push(myButton); else stops.push(coverId);
+    });
+    if (buttons.length) this._hass.callService("button", "press", { entity_id: buttons });
+    if (stops.length) this._call("stop_cover", stops);
+  }
   _toggle(id) {
     const s = this._hass.states[id]; if (!s) return;
     if (moving(s)) return this._call("stop_cover", id);
@@ -212,11 +231,14 @@ class HolmCoversCard extends HTMLElement {
     const name = e.name || s?.attributes.friendly_name || e.entity;
     const open = this._open === e.entity;
     const bar = inf.known && !inf.sensor && p !== null;
+    const deviceId = this._hass.entities?.[e.entity]?.device_id;
+    const showMy = !mv && (e.my_entity || Array.isArray(s?.attributes?.entity_id)
+      || (deviceId && Object.values(this._hass.entities || {}).some((entry) => entry.device_id === deviceId && entry.entity_id.startsWith("button.") && entry.entity_id.endsWith("_my_position"))));
     return `<div class="rw ${open ? "ex" : ""} ${na ? "na" : ""} ${mv ? "mv" : ""} ${accent && !mv && !(ep > 0) ? "dim" : ""}" data-e="${e.entity}" style="--c:${col};--p:${ep ?? 0}%">
       <div class="top" data-act="row">
         <div class="ic" style="color:${col}">${shutter(ep, col)}</div>
         <div class="tx"><div class="nm">${name}</div>${inf.text ? `<div class="st">${inf.text}</div>` : ""}${bar ? `<div class="mb"><i></i></div>` : ""}</div>
-        <div class="qb"><button class="q" data-act="close" title="${_("Fermer")}"><ha-icon icon="mdi:arrow-down"></ha-icon></button><button class="q" data-act="stop" title="${_("Stop")}"><ha-icon icon="mdi:stop"></ha-icon></button><button class="q" data-act="open" title="${_("Ouvrir")}"><ha-icon icon="mdi:arrow-up"></ha-icon></button></div>
+        <div class="qb"><button class="q" data-act="close" title="${_("Fermer")}"><ha-icon icon="mdi:arrow-down"></ha-icon></button>${showMy ? `<button class="q" data-act="my" title="${_("Position My")}"><span class="my">my</span></button>` : `<button class="q" data-act="stop" title="${_("Stop")}"><ha-icon icon="mdi:stop"></ha-icon></button>`}<button class="q" data-act="open" title="${_("Ouvrir")}"><ha-icon icon="mdi:arrow-up"></ha-icon></button></div>
       </div>
       ${open ? `<div class="pn">
         ${canPos(s) ? `<div class="sl" data-act="slide"><div class="tr"><i style="width:${p ?? 0}%"></i>${m > 0 ? `<em class="lz" style="width:${m}%"></em>` : ""}</div><b style="left:${p ?? 0}%"><span>${p ?? 0}</span></b></div>
@@ -239,13 +261,14 @@ class HolmCoversCard extends HTMLElement {
       const tint = g.color && g.tint ? ` style="--gc:${g.color};--go:${Math.max(0, Math.min(100, Number(g.tint_opacity ?? 12)))}%"` : g.color ? ` style="--gc:${g.color}"` : "";
       return `<div class="gr ${g.color && g.tint ? "tint" : ""} ${g.color ? "gcol" : ""}"${tint}><div class="gh"><ha-icon icon="${g.icon || "mdi:home"}"></ha-icon><span>${g.name || ""}</span><em>${counts && ki.length ? _("{o}/{n} ouverts", { o, n: ki.length }) : ""}</em>
           <button class="gb" data-g="${gi}" data-act="gclose" title="${_("Tout fermer")}"><ha-icon icon="mdi:arrow-down"></ha-icon></button>
+          <button class="gb" data-g="${gi}" data-act="gmy" title="${_("Tout en position My")}"><span class="my">my</span></button>
           <button class="gb" data-g="${gi}" data-act="gopen" title="${_("Tout ouvrir")}"><ha-icon icon="mdi:arrow-up"></ha-icon></button></div>
         <div class="list">${ents.map((e) => this._row(e)).join("")}</div></div>`;
     }).join("");
     const body = this._solo && !c.entity ? `<div class="hint">${_("Choisissez un volet dans l'éditeur")}</div>` : this._solo ? `<div class="list">${this._row(all[0])}</div>` : `
       <div class="hd"><div class="tt">${c.title === undefined ? _("Volets") : _(c.title)}</div>
         <div class="sm">${counts && known.length ? _("{o}/{n} ouverts", { o: `<b>${nOpen}</b>`, n: known.length }) : ""}${nMove ? `${counts && known.length ? " · " : ""}<b style="color:${MOVE}">${_("{n} en mouvement", { n: nMove })}</b>` : ""}</div>
-        ${c.all ? `<div class="all"><button class="ab" data-act="aclose"><ha-icon icon="mdi:arrow-down"></ha-icon>${_("Tous")}</button><button class="ab" data-act="aopen"><ha-icon icon="mdi:arrow-up"></ha-icon>${_("Tous")}</button></div>` : ""}
+        ${c.all ? `<div class="all"><button class="ab" data-act="aclose"><ha-icon icon="mdi:arrow-down"></ha-icon>${_("Tous")}</button><button class="ab" data-act="amy" title="${_("Tout en position My")}"><span class="my">my</span></button><button class="ab" data-act="aopen"><ha-icon icon="mdi:arrow-up"></ha-icon>${_("Tous")}</button></div>` : ""}
       </div>
       ${groups}
       <div class="hint">${c.tap_action === "position" ? _("Toucher un volet : position précise") : _("Appui long sur un volet : position précise")}</div>`;
@@ -271,6 +294,9 @@ class HolmCoversCard extends HTMLElement {
       .gh > ha-icon { --mdc-icon-size:15px; }
       .gh em { font-style:normal; font-weight:500; text-transform:none; letter-spacing:0; margin-left:auto; }
       .gb { border:none; background:color-mix(in srgb, var(--primary-text-color) 6%, transparent); color:var(--primary-text-color); border-radius:8px; width:28px; height:24px; cursor:pointer; display:flex; align-items:center; justify-content:center; }
+      .q, .gb { font:inherit; }
+      .my { font-size:14px; font-weight:600; line-height:1; }
+      .gb .my { font-size:11px; } .ab .my { font-size:12px; }
       .list { display:grid; grid-template-columns:1fr; gap:5px; align-items:start; }
       ha-card.solo { padding:4px; }
       ha-card.solo:not(.noframe) .rw:not(.ex) { background:none; }
@@ -321,6 +347,7 @@ class HolmCoversCard extends HTMLElement {
   _bind() {
     const sr = this.shadowRoot;
     sr.querySelector('[data-act="aopen"]')?.addEventListener("click", () => this._call("open_cover", this._c.all));
+    sr.querySelector('[data-act="amy"]')?.addEventListener("click", () => this._my([this._c.all]));
     sr.querySelector('[data-act="aclose"]')?.addEventListener("click", () => {
       // « Tous » ▼ : si une position la plus fermée est réglée, chaque volet affiché s'arrête à la sienne ; les autres membres du groupe se ferment normalement
       const shown = this._ents().map((e) => e.entity);
@@ -330,9 +357,9 @@ class HolmCoversCard extends HTMLElement {
       shown.forEach((id) => this._close(id));
       if (extra.length) this._call("close_cover", extra);
     });
-    sr.querySelectorAll(".gb").forEach((b) => b.addEventListener("click", () => {
-      const g = this._c.groups[+b.dataset.g], ids = (g.entities || []).map((e) => (typeof e === "string" ? e : e.entity));
-      if (b.dataset.act === "gopen") this._call("open_cover", ids); else this._closeMany(ids);
+    sr.querySelectorAll(".gb").forEach((button) => button.addEventListener("click", () => {
+      const group = this._c.groups[+button.dataset.g], ids = (group.entities || []).map((entry) => (typeof entry === "string" ? entry : entry.entity));
+      if (button.dataset.act === "gopen") this._call("open_cover", ids); else if (button.dataset.act === "gmy") this._my(ids); else this._closeMany(ids);
     }));
     sr.querySelectorAll(".rw").forEach((rw) => {
       const id = rw.dataset.e, top = rw.querySelector(".top");
@@ -360,6 +387,7 @@ class HolmCoversCard extends HTMLElement {
       top.addEventListener("contextmenu", (ev) => ev.preventDefault());
       rw.querySelector('[data-act="open"]')?.addEventListener("click", () => this._call("open_cover", id));
       rw.querySelector('[data-act="close"]')?.addEventListener("click", () => this._close(id));
+      rw.querySelector('[data-act="my"]')?.addEventListener("click", () => this._my([id]));
       rw.querySelector('[data-act="stop"]')?.addEventListener("click", () => this._call("stop_cover", id));
       const sl = rw.querySelector(".sl");
       if (sl) {
@@ -381,7 +409,8 @@ class HolmCoversCard extends HTMLElement {
 const L = { language: _("Langue"), mode: _("Affichage"), entity: _("Volet"), vname: _("Nom affiché (optionnel)"), title: _("Titre"), all: _("Commande « Tous » (volet ou groupe, optionnel)"), show_frame: _("Afficher le cadre de la carte"), name: _("Nom du groupe"), icon: _("Icône"), entities: _("Volets"),
   show_state: _("Afficher l'état (Ouvert / Fermé, position)"), tap_action: _("Appui court sur un volet"), state_entity: _("Capteur d'ouverture (état d'après ce capteur)"),
   color: _("Couleur"), gcolor: _("Couleur du groupe"), tint: _("Fond teinté"), tint_opacity: _("Opacité du fond"), vstate: _("Afficher l'état"), vcolor: _("Couleur (sinon celle du groupe)"),
-  min_position: _("Position la plus fermée (%)"), vmin: _("Position la plus fermée (%) — 0 : celle du groupe ou de la carte"), show_counts: _("Afficher les compteurs « ouverts »") };
+  min_position: _("Position la plus fermée (%)"), vmin: _("Position la plus fermée (%) — 0 : celle du groupe ou de la carte"), show_counts: _("Afficher les compteurs « ouverts »"), my_entity: _("Bouton My (sinon détecté automatiquement)") };
+const MY_SEL = { entity: { domain: ["button"] } };
 const MINSEL = { number: { min: 0, max: 90, step: 5, mode: "slider", unit_of_measurement: "%" } };
 const TAP = { select: { mode: "dropdown", options: [{ value: "toggle", label: _("Ouvrir / fermer (ou stopper)") }, { value: "position", label: _("Afficher le curseur de position") },
   { value: "more-info", label: _("Ouvrir la fiche du volet") }, { value: "none", label: _("Aucune action") }] } };
@@ -412,13 +441,14 @@ class HolmCoversCardEditor extends HTMLElement {
       this.querySelector(".mode").appendChild(modeForm);
       this.querySelector(".gen").appendChild(this._form([{ name: "entity", selector: { entity: { domain: ["cover"] } } }, { type: "grid", name: "", schema: [
         { name: "vname", selector: { text: {} } }, { name: "show_frame", selector: { boolean: {} } }] },
-        { name: "tap_action", selector: TAP }, { name: "show_state", selector: { boolean: {} } }, { name: "state_entity", selector: STATE_SEL }, { name: "color", selector: { color_rgb: {} } }, { name: "min_position", selector: MINSEL }, langField()],
-        { language: c.language || "", min_position: c.min_position ?? 0, entity: c.entity, vname: c.name || "", show_frame: c.show_frame !== false, tap_action: c.tap_action || "toggle", show_state: c.show_state !== false, state_entity: c.state_entity || "", color: hex2rgb(c.color) }, (v) => {
+        { name: "tap_action", selector: TAP }, { name: "show_state", selector: { boolean: {} } }, { name: "state_entity", selector: STATE_SEL }, { name: "my_entity", selector: MY_SEL }, { name: "color", selector: { color_rgb: {} } }, { name: "min_position", selector: MINSEL }, langField()],
+        { language: c.language || "", min_position: c.min_position ?? 0, entity: c.entity, vname: c.name || "", show_frame: c.show_frame !== false, tap_action: c.tap_action || "toggle", show_state: c.show_state !== false, state_entity: c.state_entity || "", my_entity: c.my_entity || "", color: hex2rgb(c.color) }, (v) => {
         this._config.entity = v.entity || ""; if (v.vname) this._config.name = v.vname; else delete this._config.name;
         if (v.show_frame === false) this._config.show_frame = false; else delete this._config.show_frame;
         if (v.tap_action && v.tap_action !== "toggle") this._config.tap_action = v.tap_action; else delete this._config.tap_action;
         if (v.show_state === false) this._config.show_state = false; else delete this._config.show_state;
         if (v.state_entity) this._config.state_entity = v.state_entity; else delete this._config.state_entity;
+        if (v.my_entity) this._config.my_entity = v.my_entity; else delete this._config.my_entity;
         const relang = (v.language || "") !== (this._config.language || ""); if (v.language) this._config.language = v.language; else delete this._config.language; if (relang) setTimeout(() => this._build());
         if (Number(v.min_position) > 0) this._config.min_position = Number(v.min_position); else delete this._config.min_position;
         if (v.color) this._config.color = rgb2hex(v.color); else delete this._config.color; this._emit(); }));
@@ -470,10 +500,11 @@ class HolmCoversCardEditor extends HTMLElement {
         const row = document.createElement("div"); row.className = "pv";
         row.innerHTML = `<div class="pvh">${st?.attributes.friendly_name || e.entity}</div>`;
         row.appendChild(this._form([{ type: "grid", name: "", schema: [{ name: "vname", selector: { text: {} } }, { name: "vcolor", selector: { color_rgb: {} } }] },
-          { name: "state_entity", selector: STATE_SEL }, { name: "vstate", selector: { boolean: {} } }, { name: "vmin", selector: MINSEL }],
-          { vname: e.name || "", vcolor: hex2rgb(e.color), state_entity: e.state_entity || "", vstate: e.show_state ?? (this._config.show_state !== false), vmin: e.min_position ?? 0 }, (v) => {
+          { name: "state_entity", selector: STATE_SEL }, { name: "my_entity", selector: MY_SEL }, { name: "vstate", selector: { boolean: {} } }, { name: "vmin", selector: MINSEL }],
+          { vname: e.name || "", vcolor: hex2rgb(e.color), state_entity: e.state_entity || "", my_entity: e.my_entity || "", vstate: e.show_state ?? (this._config.show_state !== false), vmin: e.min_position ?? 0 }, (v) => {
           const o = { entity: e.entity };
           if (v.vname) o.name = v.vname; if (v.vcolor) o.color = rgb2hex(v.vcolor); if (v.state_entity) o.state_entity = v.state_entity; if (Number(v.vmin) > 0) o.min_position = Number(v.vmin);
+          if (v.my_entity) o.my_entity = v.my_entity;
           if (v.vstate !== (this._config.show_state !== false)) o.show_state = !!v.vstate;
           this._config.groups[i].entities[j] = Object.keys(o).length === 1 ? e.entity : o; this._emit(); }));
         per.appendChild(row);
