@@ -1,6 +1,6 @@
 /* holm-covers-card — https://github.com/kaaribou/holm-covers-card — licence MIT — v1.4.0 */
 // holm-covers-card — volets compacts, horizontaux, regroupés par étage
-// Boutons ▼ my ▲ sur chaque ligne (my = position My Somfy ; ■ stop si le volet bouge ou n'a pas de bouton My). Appui court sur la ligne : ouvre / ferme (ou stoppe). Appui long : curseur de position.
+// Boutons ▼ my ▲ sur chaque ligne (my = position My Somfy ; ■ stop si le volet bouge ou n'a pas de position My). Appui court sur la ligne : ouvre / ferme (ou stoppe). Appui long : curseur de position.
 // type: custom:holm-covers-card
 // title: Volets
 // all: cover.volets_de_la_maison        (commande « Tous », optionnel)
@@ -9,7 +9,7 @@
 //     entities: [{ entity: cover.salon_1, name: Salon 1 }]
 // ou, pour un volet seul :  entity: cover.bureau   name: Volets du bureau
 // Options : show_state (false = ni « Ouvert / Fermé » ni position), tap_action (toggle | none | more-info | position),
-//   par groupe : color, tint, tint_opacity ; par volet : state_entity (capteur d'ouverture), color, show_state, my_entity (bouton My, sinon détecté sur l'appareil)
+//   par groupe : color, tint, tint_opacity ; par volet : state_entity (capteur d'ouverture), color, show_state, my_entity (entité number de la position My, sinon détectée sur l'appareil)
 (() => {
   // ---- HOLM i18n : textes écrits en français, traduits à l'affichage (en, de, es, it, nl, pt, pl) ----
   // Langue : option `language` de la carte, sinon celle du profil Home Assistant ; anglais si la langue n'est pas traduite.
@@ -62,7 +62,7 @@
     "Stop": ["Stop", "Stopp", "Parar", "Stop", "Stop", "Parar", "Stop"],
     "Position My": ["My position", "My-Position", "Posición My", "Posizione My", "My-positie", "Posição My", "Pozycja My"],
     "Tout en position My": ["All to My position", "Alle auf My-Position", "Todo a la posición My", "Tutto in posizione My", "Alles naar My-positie", "Tudo para a posição My", "Wszystkie do pozycji My"],
-    "Bouton My (sinon détecté automatiquement)": ["My button (otherwise detected automatically)", "My-Taste (sonst automatisch erkannt)", "Botón My (si no, detectado automáticamente)", "Pulsante My (altrimenti rilevato automaticamente)", "My-knop (anders automatisch herkend)", "Botão My (senão detetado automaticamente)", "Przycisk My (w przeciwnym razie wykrywany automatycznie)"],
+    "Position My (entité number, sinon détectée automatiquement)": ["My position (number entity, otherwise detected automatically)", "My-Position (Number-Entität, sonst automatisch erkannt)", "Posición My (entidad number, si no, detectada automáticamente)", "Posizione My (entità number, altrimenti rilevata automaticamente)", "My-positie (number-entiteit, anders automatisch herkend)", "Posição My (entidade number, senão detetada automaticamente)", "Pozycja My (encja number, w przeciwnym razie wykrywana automatycznie)"],
     "Position non réglable pour ce volet": ["Position can't be set for this shutter", "Position für diesen Rollladen nicht einstellbar", "Posición no ajustable para esta persiana", "Posizione non regolabile per questa tapparella", "Positie niet instelbaar voor dit rolluik", "Posição não ajustável para este estore", "Pozycja tej rolety nie jest regulowana"],
     "{o}/{n} ouverts": ["{o}/{n} open", "{o}/{n} offen", "{o}/{n} abiertas", "{o}/{n} aperte", "{o}/{n} open", "{o}/{n} abertos", "{o}/{n} otwarte"],
     "{n} en mouvement": ["{n} moving", "{n} in Bewegung", "{n} en movimiento", "{n} in movimento", "{n} in beweging", "{n} em movimento", "{n} w ruchu"],
@@ -167,15 +167,28 @@ class HolmCoversCard extends HTMLElement {
   _info(e) {
     const s = this._hass.states[e.entity], show = e.show_state ?? this._c.show_state ?? true;
     const na = !s || s.state === "unavailable";
+    // positions My (Somfy TaHoma / Overkiz io : entité number « My position » de l'appareil) du volet, ou des volets d'un groupe de volets
+    let coverIds = [e.entity];
+    for (let depth = 0; depth < 5 && coverIds.some((coverId) => Array.isArray(this._hass.states[coverId]?.attributes?.entity_id)); depth++)
+      coverIds = coverIds.flatMap((coverId) => this._hass.states[coverId]?.attributes?.entity_id ?? [coverId]);
+    coverIds = [...new Set(coverIds)];
+    const registry = Object.values(this._hass.entities || {}), myPositions = {};
+    coverIds.forEach((coverId) => {
+      const deviceId = this._hass.entities?.[coverId]?.device_id;
+      const myEntity = this._ent(coverId).my_entity
+        || (deviceId && registry.find((registryEntry) => registryEntry.device_id === deviceId && registryEntry.entity_id.startsWith("number.") && registryEntry.entity_id.endsWith("_my_position"))?.entity_id);
+      const myPosition = Number(this._hass.states[myEntity]?.state);
+      if (Number.isFinite(myPosition)) myPositions[coverId] = myPosition;
+    });
     if (e.state_entity) {
       const b = this._hass.states[e.state_entity], on = b && ["on", "open", "true"].includes(b.state);
       const known = !!b && !["unavailable", "unknown"].includes(b.state);
-      return { s, na, mv: false, sensor: true, known, p: known ? (on ? 100 : 0) : null, ep: known ? (on ? 100 : 0) : null, text: !known ? _("État inconnu") : on ? _("Ouvert") : _("Fermé") };
+      return { s, na, mv: false, sensor: true, known, p: known ? (on ? 100 : 0) : null, ep: known ? (on ? 100 : 0) : null, text: !known ? _("État inconnu") : on ? _("Ouvert") : _("Fermé"), coverIds, myPositions };
     }
-    if (!show) return { s, na, mv: moving(s), sensor: false, known: false, p: null, ep: null, text: "" };
+    if (!show) return { s, na, mv: moving(s), sensor: false, known: false, p: null, ep: null, text: "", coverIds, myPositions };
     // ep : ouverture « utile » — un volet arrêté à sa position la plus fermée compte comme fermé
     const m = minPos(this._c, e), p = pos(s), ep = p !== null && m > 0 && p <= m ? 0 : p;
-    return { s, na, mv: moving(s), sensor: false, known: true, p, ep, m, text: this._stateText(s, m) };
+    return { s, na, mv: moving(s), sensor: false, known: true, p, ep, m, text: this._stateText(s, m), coverIds, myPositions };
   }
   set hass(h) {
     this._hass = h;
@@ -192,20 +205,16 @@ class HolmCoversCard extends HTMLElement {
     if (!ids.some((id) => minPos(this._c, this._ent(id)) > 0)) return this._call("close_cover", ids);
     ids.forEach((id) => this._close(id));
   }
-  // My (Somfy TaHoma / Overkiz io) : bouton « My position » de l'appareil du volet (groupes de volets dépliés).
-  // Volet en mouvement ou sans bouton My : stop, comme la touche my de la télécommande (en RTS, Stop = My).
+  // My (Somfy TaHoma / Overkiz io) : set_cover_position à la valeur de l'entité number « My position » de l'appareil, plutôt que
+  // son bouton My : Overkiz passe le volet en ouverture / fermeture pour une commande setClosure, jamais pour la commande « my ».
+  // Volet en mouvement ou sans position My : stop, comme la touche my de la télécommande.
   _my(ids) {
-    let coverIds = ids;
-    for (let depth = 0; depth < 5 && coverIds.some((coverId) => Array.isArray(this._hass.states[coverId]?.attributes?.entity_id)); depth++)
-      coverIds = coverIds.flatMap((coverId) => this._hass.states[coverId]?.attributes?.entity_id ?? [coverId]);
-    const registry = Object.values(this._hass.entities || {}), buttons = [], stops = [];
-    new Set(coverIds).forEach((coverId) => {
-      const deviceId = this._hass.entities?.[coverId]?.device_id;
-      const myButton = this._ent(coverId).my_entity
-        || (deviceId && registry.find((entry) => entry.device_id === deviceId && entry.entity_id.startsWith("button.") && entry.entity_id.endsWith("_my_position"))?.entity_id);
-      if (myButton && !moving(this._hass.states[coverId])) buttons.push(myButton); else stops.push(coverId);
+    const myPositions = {}, stops = [];
+    ids.forEach((entityId) => { const info = this._info(this._ent(entityId)); info.coverIds.forEach((coverId) => { myPositions[coverId] = info.myPositions[coverId]; }); });
+    Object.entries(myPositions).forEach(([coverId, myPosition]) => {
+      if (myPosition === undefined || moving(this._hass.states[coverId])) return stops.push(coverId);
+      this._call("set_cover_position", coverId, { position: this._clamp(coverId, Math.round(myPosition)) });
     });
-    if (buttons.length) this._hass.callService("button", "press", { entity_id: buttons });
     if (stops.length) this._call("stop_cover", stops);
   }
   _toggle(id) {
@@ -231,9 +240,7 @@ class HolmCoversCard extends HTMLElement {
     const name = e.name || s?.attributes.friendly_name || e.entity;
     const open = this._open === e.entity;
     const bar = inf.known && !inf.sensor && p !== null;
-    const deviceId = this._hass.entities?.[e.entity]?.device_id;
-    const showMy = !mv && (e.my_entity || Array.isArray(s?.attributes?.entity_id)
-      || (deviceId && Object.values(this._hass.entities || {}).some((entry) => entry.device_id === deviceId && entry.entity_id.startsWith("button.") && entry.entity_id.endsWith("_my_position"))));
+    const showMy = !mv && Object.keys(inf.myPositions).length > 0;
     return `<div class="rw ${open ? "ex" : ""} ${na ? "na" : ""} ${mv ? "mv" : ""} ${accent && !mv && !(ep > 0) ? "dim" : ""}" data-e="${e.entity}" style="--c:${col};--p:${ep ?? 0}%">
       <div class="top" data-act="row">
         <div class="ic" style="color:${col}">${shutter(ep, col)}</div>
@@ -258,17 +265,19 @@ class HolmCoversCard extends HTMLElement {
     const groups = c.groups.map((g, gi) => {
       const ents = (g.entities || []).map((e) => ({ ...norm(e), _g: g }));
       const ki = ents.map((e) => this._info(e)).filter((i) => i.known), o = ki.filter((i) => (i.ep ?? 0) > 0).length;
+      const groupHasMy = ents.some((entry) => Object.keys(this._info(entry).myPositions).length > 0);
       const tint = g.color && g.tint ? ` style="--gc:${g.color};--go:${Math.max(0, Math.min(100, Number(g.tint_opacity ?? 12)))}%"` : g.color ? ` style="--gc:${g.color}"` : "";
       return `<div class="gr ${g.color && g.tint ? "tint" : ""} ${g.color ? "gcol" : ""}"${tint}><div class="gh"><ha-icon icon="${g.icon || "mdi:home"}"></ha-icon><span>${g.name || ""}</span><em>${counts && ki.length ? _("{o}/{n} ouverts", { o, n: ki.length }) : ""}</em>
           <button class="gb" data-g="${gi}" data-act="gclose" title="${_("Tout fermer")}"><ha-icon icon="mdi:arrow-down"></ha-icon></button>
-          <button class="gb" data-g="${gi}" data-act="gmy" title="${_("Tout en position My")}"><span class="my">my</span></button>
+          ${groupHasMy ? `<button class="gb" data-g="${gi}" data-act="gmy" title="${_("Tout en position My")}"><span class="my">my</span></button>` : ""}
           <button class="gb" data-g="${gi}" data-act="gopen" title="${_("Tout ouvrir")}"><ha-icon icon="mdi:arrow-up"></ha-icon></button></div>
         <div class="list">${ents.map((e) => this._row(e)).join("")}</div></div>`;
     }).join("");
+    const allHasMy = c.all && Object.keys(this._info(this._ent(c.all)).myPositions).length > 0;
     const body = this._solo && !c.entity ? `<div class="hint">${_("Choisissez un volet dans l'éditeur")}</div>` : this._solo ? `<div class="list">${this._row(all[0])}</div>` : `
       <div class="hd"><div class="tt">${c.title === undefined ? _("Volets") : _(c.title)}</div>
         <div class="sm">${counts && known.length ? _("{o}/{n} ouverts", { o: `<b>${nOpen}</b>`, n: known.length }) : ""}${nMove ? `${counts && known.length ? " · " : ""}<b style="color:${MOVE}">${_("{n} en mouvement", { n: nMove })}</b>` : ""}</div>
-        ${c.all ? `<div class="all"><button class="ab" data-act="aclose"><ha-icon icon="mdi:arrow-down"></ha-icon>${_("Tous")}</button><button class="ab" data-act="amy" title="${_("Tout en position My")}"><span class="my">my</span></button><button class="ab" data-act="aopen"><ha-icon icon="mdi:arrow-up"></ha-icon>${_("Tous")}</button></div>` : ""}
+        ${c.all ? `<div class="all"><button class="ab" data-act="aclose"><ha-icon icon="mdi:arrow-down"></ha-icon>${_("Tous")}</button>${allHasMy ? `<button class="ab" data-act="amy" title="${_("Tout en position My")}"><span class="my">my</span></button>` : ""}<button class="ab" data-act="aopen"><ha-icon icon="mdi:arrow-up"></ha-icon>${_("Tous")}</button></div>` : ""}
       </div>
       ${groups}
       <div class="hint">${c.tap_action === "position" ? _("Toucher un volet : position précise") : _("Appui long sur un volet : position précise")}</div>`;
@@ -409,8 +418,8 @@ class HolmCoversCard extends HTMLElement {
 const L = { language: _("Langue"), mode: _("Affichage"), entity: _("Volet"), vname: _("Nom affiché (optionnel)"), title: _("Titre"), all: _("Commande « Tous » (volet ou groupe, optionnel)"), show_frame: _("Afficher le cadre de la carte"), name: _("Nom du groupe"), icon: _("Icône"), entities: _("Volets"),
   show_state: _("Afficher l'état (Ouvert / Fermé, position)"), tap_action: _("Appui court sur un volet"), state_entity: _("Capteur d'ouverture (état d'après ce capteur)"),
   color: _("Couleur"), gcolor: _("Couleur du groupe"), tint: _("Fond teinté"), tint_opacity: _("Opacité du fond"), vstate: _("Afficher l'état"), vcolor: _("Couleur (sinon celle du groupe)"),
-  min_position: _("Position la plus fermée (%)"), vmin: _("Position la plus fermée (%) — 0 : celle du groupe ou de la carte"), show_counts: _("Afficher les compteurs « ouverts »"), my_entity: _("Bouton My (sinon détecté automatiquement)") };
-const MY_SEL = { entity: { domain: ["button"] } };
+  min_position: _("Position la plus fermée (%)"), vmin: _("Position la plus fermée (%) — 0 : celle du groupe ou de la carte"), show_counts: _("Afficher les compteurs « ouverts »"), my_entity: _("Position My (entité number, sinon détectée automatiquement)") };
+const MY_SEL = { entity: { domain: ["number"] } };
 const MINSEL = { number: { min: 0, max: 90, step: 5, mode: "slider", unit_of_measurement: "%" } };
 const TAP = { select: { mode: "dropdown", options: [{ value: "toggle", label: _("Ouvrir / fermer (ou stopper)") }, { value: "position", label: _("Afficher le curseur de position") },
   { value: "more-info", label: _("Ouvrir la fiche du volet") }, { value: "none", label: _("Aucune action") }] } };
