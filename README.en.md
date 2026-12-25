@@ -22,12 +22,18 @@ HOLM Covers Card shows your roller shutters in a **compact, horizontal** layout,
 - 🟧 Amber while moving, turquoise when open, position gauge under each shutter (full width).
 - 🎨 **One colour per group** (icons and title), optional tinted background, colour per shutter.
 - 📡 **Shutters without state feedback**: state hidden, or taken from an opening sensor.
+- ⭐ **My position (Somfy)**: “my” button detected automatically on Somfy shutters (TaHoma / Overkiz), per shutter, per floor and for the whole home.
 - 🛑 **Most closed position**: a shutter that must not go below 40 % stops at 40 % when you “close” it.
 - 🌍 **8 languages**: French, English, German, Spanish, Italian, Dutch, Portuguese and Polish.
 
 ![Shutters by floor](docs/images/volets.png)
 
-### 🆕 What's new in 1.4.0
+### 🆕 What's new in 1.5.0
+
+- ⭐ **My position for Somfy shutters** (thanks to SpiderSeb for his [PR #10](https://github.com/kaaribou/holm-covers-card/pull/10)): on a Somfy shutter connected through TaHoma (Overkiz integration), the ■ button becomes **my**, like the remote's key: it sends the shutter to its favourite position. While the shutter moves, the button turns back into ■ to stop it. Nothing to configure: the My position is found on the shutter's device. Floors and the header also get a **my** button as soon as they contain a Somfy shutter. Other shutters don't change. See [My position (Somfy)](#my-position-somfy).
+- 🔁 **“All” buttons without an entity** (`show_all: true`, from the same PR): the header's “All” buttons control every shutter on the card, without creating a shutter group in Home Assistant. Off by default: nothing changes for existing cards.
+
+### What's new in 1.4.0
 
 - 🛑 **Most closed position** (`min_position`, thanks to developpeurbox for the idea and his code proposal): for a shutter that must not go below a given position. With `min_position: 40`, the ▼ button, “Close all”, “All” and the short press stop at 40 % instead of closing fully; the slider and shortcuts do not go below it (hatched area, greyed shortcuts). A shutter at its most closed position shows “Closed” and no longer counts as open. Set on the card, a group or a shutter (the most specific wins), in the editor. See [Most closed position](#most-closed-position).
 - 🔢 **Hide the counters** (`show_counts: false`): the “3/7 open” counters in the header and groups disappear, for instance when the shutters' state is meaningless for you. “Moving” stays shown.
@@ -133,6 +139,39 @@ groups:
 - **Priority**: a shutter's setting wins over its group's, which wins over the card's. 0 = fully closed, as before.
 - The limit only applies to the card: your automations and the shutter's more-info dialog can still close it fully.
 
+### My position (Somfy)
+
+Somfy shutters have a **favourite position**, the **my** key on the remote or in the TaHoma app. With the **Overkiz** integration (Somfy TaHoma), Home Assistant exposes it as a “My position” `number` entity on the shutter's device (`number.living_room_my_position`). The card finds it by itself:
+
+![My position: my buttons per shutter, per floor and for the whole home](docs/images/position-my.png)
+
+- **On each Somfy shutter**, the middle ■ button becomes **my**: a press sends the shutter to its My position (for example 40 %). While the shutter moves, the button turns back into ■ and stops it — exactly like the remote's my key. Above, “Bureau” is closing: it shows ■.
+- **On a floor** containing at least one Somfy shutter, a **my** button appears between “Close all” and “Open all”: each Somfy shutter goes to its own My position, moving shutters stop.
+- **In the header**, between the two “All” buttons (with `all` or `show_all`), the same button for the whole home.
+- **Other shutters** (“Garage” above) keep their ■ button.
+- The card sends the shutter to the My position with `set_cover_position` rather than pressing the device's “My” button: that way Home Assistant knows the shutter is moving (amber colour, “Opening…”). A most closed position (`min_position`) is still respected.
+- **Position found elsewhere**: if the entity isn't named `…_my_position`, set it in the shutter's settings (`my_entity`), in the editor or in YAML:
+
+```yaml
+entities:
+  - entity: cover.living_room
+    my_entity: number.living_room_shutter_position_my
+```
+
+### “All” buttons without an entity
+
+By default, the header's “All” buttons only appear with the `all` option (a Home Assistant shutter or shutter group). With `show_all: true` (**“All” buttons without an entity** in the editor), they show without `all` and control **every shutter on the card**:
+
+```yaml
+type: custom:holm-covers-card
+show_all: true
+groups:
+  - name: Ground floor
+    entities: [cover.living_room, cover.kitchen]
+```
+
+If `all` is set, it is the one controlled (handy to include shutters that are not on the card).
+
 ### A single shutter
 
 ```yaml
@@ -153,13 +192,14 @@ name: Office shutters           # optional
 | `show_frame` | Show the card frame | `true` |
 | `show_state` | Show the state (“Open / Closed”, position, gauge) | `true` |
 | `tap_action` | Short press: `toggle` (open / close / stop), `position` (slider), `more-info` (dialog), `none` | `toggle` |
+| `show_all` | “All” buttons without `all`: they control the card's shutters | `false` |
 | `show_counts` | Show the “x/y open” counters (header and groups) | `true` |
 | `min_position` | Most closed position (%) of every shutter on the card (see above) | `0` |
 | `language` | Language: `fr`, `en`, `de`, `es`, `it`, `nl`, `pt`, `pl` | the profile's |
 | Group: `color`, `tint`, `tint_opacity`, `min_position` | Group colour (icons, title), tinted background, background opacity (%), group's most closed position | —, `false`, `12`, — |
-| Shutter: `name`, `color`, `state_entity`, `show_state`, `min_position` | Short name, colour, opening sensor giving the state, show this shutter's state or not, this shutter's most closed position | — |
+| Shutter: `name`, `color`, `state_entity`, `show_state`, `min_position`, `my_entity` | Short name, colour, opening sensor giving the state, show this shutter's state or not, this shutter's most closed position, `number` entity of the My position (otherwise found on the device) | — |
 
-You need either `entity` (single shutter) or `groups`. Without `all`, the header's “All” buttons are hidden; each floor's buttons remain.
+You need either `entity` (single shutter) or `groups`. Without `all` or `show_all`, the header's “All” buttons are hidden; each floor's buttons remain.
 
 ## FAQ
 
@@ -169,6 +209,8 @@ You need either `entity` (single shutter) or `groups`. Without `all`, the header
 | My shutters do not report their state | `show_state: false` to show nothing, or `state_entity` (opening sensor) for each equipped shutter. |
 | The short press triggers when I scroll the page | Fixed in 1.2.0; you can also choose **No action** (`tap_action: none`). |
 | My shutter must not close fully | `min_position` (e.g. `40`) on the shutter, its group or the card. |
+| My Somfy shutter has no my button | You need the Overkiz (TaHoma) integration and a “My position” entity on the shutter's device; otherwise set the entity with `my_entity`. |
+| I want the “All” buttons without creating a shutter group | `show_all: true`. |
 | I don't need the “open” counters | `show_counts: false`. |
 | I want a single shutter without the card background | Untick **Show the card frame** (`show_frame: false`). |
 | The new version doesn't show | Clear the cache (Ctrl + F5). |

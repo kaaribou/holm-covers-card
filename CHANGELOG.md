@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.0
+- **Position My Somfy** ([PR #10](https://github.com/kaaribou/holm-covers-card/pull/10) de @SpiderSeb) : sur un volet dont l'appareil a une entité `number` « My position » (Overkiz / TaHoma, `…_my_position`), le bouton ■ devient **my** quand le volet est à l'arrêt (■ pendant le mouvement, comme la touche my). Bouton **my** aussi sur les étages et dans l'en-tête dès qu'un volet Somfy s'y trouve. La commande est `set_cover_position` à la valeur de la position My (bornée par `min_position`) ; volet en mouvement ou sans position My : `stop_cover`. Les groupes de volets sont parcourus. Option par volet `my_entity` (éditeur et YAML) si l'entité n'est pas détectée.
+- Entités « My position » recherchées une fois par version du registre des entités (et non à chaque rafraîchissement), aussi via `platform: overkiz` + `translation_key: my_position`.
+- **Boutons « Tous » sans entité** (d'après la [PR #10](https://github.com/kaaribou/holm-covers-card/pull/10)) : option `show_all` (désactivée par défaut) ; sans `all`, « Tous » ▼ / ▲ / my commandent les volets de la carte. Réglage dans l'éditeur, 8 langues.
+
 ## 1.4.0
 - **Position la plus fermée** ([#7](https://github.com/kaaribou/holm-covers-card/issues/7), d'après la [PR #8](https://github.com/kaaribou/holm-covers-card/pull/8) de @developpeurbox) : option `min_position` (carte, groupe ou volet ; le volet l'emporte). Le bouton ▼, « Tout fermer », « Tous » ▼ et l'appui court envoient `set_cover_position` à cette position au lieu de `close_cover` ; curseur et raccourcis bornés (zone hachurée, raccourcis grisés) ; un volet à sa position la plus fermée s'affiche « Fermé » et ne compte plus comme ouvert. Avec « Tous », les membres du groupe `all` non affichés se ferment normalement. Sans `min_position`, les commandes sont strictement les mêmes qu'avant. Réglages dans l'éditeur, 8 langues.
 - **Masquer les compteurs** ([#6](https://github.com/kaaribou/holm-covers-card/issues/6)) : `show_counts: false` masque les « x/y ouverts » de l'en-tête et des groupes.
